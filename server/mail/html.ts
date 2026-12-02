@@ -21,7 +21,10 @@ export const APP_CLASSES = [
   'app-dot', 'app-dot-ok', 'app-dot-warn', 'app-dot-bad', 'app-dot-muted',
   'app-badges', 'app-badge', 'app-badge-ok', 'app-badge-warn', 'app-badge-bad', 'app-badge-info',
   'app-actions', 'app-button', 'app-button-primary', 'app-button-block', 'app-divider',
+  'app-menu', 'app-menu-list', 'app-menu-item',
 ]
+/** Tags an app may use beyond the mail subset: a `<details>` dropdown, which needs no script. */
+const APP_TAGS = [...ALLOWED_TAGS, 'details', 'summary']
 
 /** Clean untrusted HTML (incoming mail, editor output) down to a small, safe subset. */
 export function cleanHtml(html: string): string {
@@ -29,13 +32,14 @@ export function cleanHtml(html: string): string {
 }
 
 /**
- * Clean an app's sidebar HTML: the same subset as mail, plus the `app-*` classes Ansa styles. An app
- * has no signature to fold, so its classes are not rewritten to the signature marker.
+ * Clean an app's sidebar HTML: the same subset as mail, plus `<details>` and the `app-*` classes Ansa
+ * styles. An app has no signature to fold, so its classes are not rewritten to the signature marker.
  */
 export function cleanAppHtml(html: string): string {
   const mail = options()
   return sanitizeHtml(html, {
     ...mail,
+    allowedTags: APP_TAGS,
     allowedClasses: { '*': APP_CLASSES },
     transformTags: { a: mail.transformTags!.a! },
   }).trim()
