@@ -662,6 +662,30 @@ test('MCP: files uploaded, attached and shown in the body, on replies, notes and
     config.mailDisabled = true
     nodemailer.createTransport = realCreate
   }
+  assert.equal(sent[0].from.name, get<any>('SELECT name FROM mailboxes WHERE id = ?', sales).name, 'the mailbox name by default')
+  {
+    // The name on a reply follows the mailbox setting; the address is always the mailbox's.
+    const agentName = get<{ name: string }>('SELECT u.name FROM users u JOIN threads t ON t.user_id = u.id WHERE t.id = ?', reply.reply_id)!.name
+    const fromWith = async (mode: string) => {
+      run(`UPDATE mailboxes SET reply_from = ?, from_name = 'Acme Sales' WHERE id = ?`, mode, sales)
+      const before = sent.length
+      nodemailer.createTransport = () => ({ sendMail: async (mail: any) => void sent.push(mail), close() {} })
+      config.mailDisabled = false
+      try {
+        await deliverThread(reply.reply_id)
+      } finally {
+        config.mailDisabled = true
+        nodemailer.createTransport = realCreate
+      }
+      return sent[before].from
+    }
+    assert.deepEqual(await fromWith('mailbox'), { name: 'Acme Sales', address: 'sales@acme.test' })
+    assert.deepEqual(await fromWith('agent'), { name: agentName, address: 'sales@acme.test' })
+    assert.deepEqual(await fromWith('both'), { name: `${agentName} from Acme Sales`, address: 'sales@acme.test' })
+    const set = await call(adminToken, 'PATCH', `/mailboxes/${sales}`, { replyFrom: 'nobody' })
+    assert.equal(set.status, 400)
+    run(`UPDATE mailboxes SET reply_from = 'mailbox', from_name = '' WHERE id = ?`, sales)
+  }
   const cid = `ansa-${png.id}@acme.test`
   assert.ok(sent[0].html.includes(`<img src="cid:${cid}"`), 'the image points at its part')
   assert.ok(!sent[0].html.includes('/api/attachments/'), 'no link that needs a login')

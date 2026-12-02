@@ -23,6 +23,22 @@ export interface SmtpSettings {
 export type AssignAfterReply = 'keep' | 'replier' | 'choose'
 export const ASSIGN_AFTER_REPLY: AssignAfterReply[] = ['keep', 'replier', 'choose']
 
+/** The name customers see on a teammate's reply. See the migration in db.ts. */
+export type ReplyFrom = 'mailbox' | 'agent' | 'both'
+export const REPLY_FROM: ReplyFrom[] = ['mailbox', 'agent', 'both']
+
+/** The mailbox's own sender name: the one set in Settings, or the mailbox name. */
+export const mailboxSender = (mailbox: MailboxRow) => mailbox.from_name.trim() || mailbox.name
+
+/** The From name for a reply by `agent` (none for automatic replies). The address is always the mailbox's. */
+export function replyFromName(mailbox: MailboxRow, agent?: string | null): string {
+  const who = agent?.trim()
+  if (!who) return mailboxSender(mailbox)
+  if (mailbox.reply_from === 'agent') return who
+  if (mailbox.reply_from === 'both') return `${who} from ${mailboxSender(mailbox)}`
+  return mailboxSender(mailbox)
+}
+
 export interface MailboxRow {
   id: number
   name: string
@@ -52,6 +68,7 @@ export interface MailboxRow {
   auto_reply_subject: string
   auto_reply_body: string
   assign_after_reply: AssignAfterReply
+  reply_from: ReplyFrom
   created_at: number
 }
 
@@ -180,7 +197,7 @@ export async function sendMail(mailbox: MailboxRow, mail: OutgoingMail): Promise
   const transport = transportFor(smtpOf(mailbox))
   try {
     await transport.sendMail({
-      from: { name: mail.fromName || mailbox.from_name || mailbox.name, address: mailbox.email },
+      from: { name: mail.fromName || mailboxSender(mailbox), address: mailbox.email },
       to: mail.to,
       cc: mail.cc?.length ? mail.cc : undefined,
       bcc: mail.bcc?.length ? mail.bcc : undefined,
@@ -256,6 +273,7 @@ export async function deliverThread(threadId: number): Promise<void> {
       references: thread.refs ? String(thread.refs).split(/\s+/).filter(Boolean) : [],
       attachments,
       headers: { 'X-Ansa-Conversation': String(conversation.id) },
+      fromName: replyFromName(mailbox, thread.via === 'auto' ? null : author?.name),
     })
     finish('sent', null)
   } catch (err) {

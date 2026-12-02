@@ -36,6 +36,7 @@ export interface FolderCounts {
 }
 
 export type AssignAfterReply = 'keep' | 'replier' | 'choose'
+export type ReplyFrom = 'mailbox' | 'agent' | 'both'
 
 export interface Mailbox {
   id: number
@@ -50,6 +51,8 @@ export interface Mailbox {
   lastSyncAt: number | null
   /** Who a conversation goes to after a reply: leave as is, the person replying, or picked in the composer. */
   assignAfterReply: AssignAfterReply
+  /** The name on a teammate's reply: the mailbox's sender name, the teammate's name, or both. */
+  replyFrom: ReplyFrom
   /** Live chat is turned on for this mailbox. */
   chatEnabled: boolean
   counts: FolderCounts

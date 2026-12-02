@@ -390,6 +390,11 @@ const migrations: string[] = [
     PRIMARY KEY (thread_id, user_id, emoji)
   );
   `,
+  `
+  -- The name on a teammate's reply: 'mailbox' (the sender name), 'agent' (the teammate's name)
+  -- or 'both' ("Tyler from Acme Support"). Automatic replies always use the mailbox's.
+  ALTER TABLE mailboxes ADD COLUMN reply_from TEXT NOT NULL DEFAULT 'mailbox';
+  `,
 ]
 
 export function migrate() {

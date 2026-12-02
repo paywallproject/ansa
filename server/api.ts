@@ -17,7 +17,7 @@ import {
   type Env,
 } from './auth.ts'
 import { agentActive, allPresence, leavePresence, subscribe, touchPresence, viewersOf } from './events.ts'
-import { ASSIGN_AFTER_REPLY, explainMailError, loginUser, testSmtp, type MailboxRow } from './mail/outbound.ts'
+import { ASSIGN_AFTER_REPLY, REPLY_FROM, explainMailError, loginUser, testSmtp, type MailboxRow } from './mail/outbound.ts'
 import { restartMailbox, syncMailboxNow, testImap } from './mail/imap.ts'
 import { cleanHtml, htmlToText } from './mail/html.ts'
 import { deliveryDetails, designedHtml } from './mail/original.ts'
@@ -385,6 +385,7 @@ function serializeMailbox(m: MailboxRow, admin: boolean) {
     syncError: sync.error,
     lastSyncAt: m.last_sync_at,
     assignAfterReply: m.assign_after_reply,
+    replyFrom: m.reply_from,
     chatEnabled: !!(m as ChatMailbox).chat_enabled,
   }
   if (!admin) return base
@@ -474,6 +475,10 @@ function applyMailboxFields(id: number, data: Record<string, any>) {
   if (data.assignAfterReply !== undefined) {
     if (!ASSIGN_AFTER_REPLY.includes(data.assignAfterReply)) throw new AppError(`assignAfterReply must be one of: ${ASSIGN_AFTER_REPLY.join(', ')}.`)
     set('assign_after_reply', data.assignAfterReply)
+  }
+  if (data.replyFrom !== undefined) {
+    if (!REPLY_FROM.includes(data.replyFrom)) throw new AppError(`replyFrom must be one of: ${REPLY_FROM.join(', ')}.`)
+    set('reply_from', data.replyFrom)
   }
 }
 
