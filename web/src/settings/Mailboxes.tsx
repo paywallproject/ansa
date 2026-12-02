@@ -6,7 +6,7 @@ import { api } from '../lib/api'
 import { brand } from '../lib/workspace'
 import { ago } from '../lib/format'
 import { useMailboxes, useSession } from '../lib/hooks'
-import type { AssignAfterReply, ChatAvailability, Mailbox } from '../lib/types'
+import type { AssignAfterReply, ChatAvailability, Mailbox, ReplyFrom } from '../lib/types'
 import { Banner, Button, Card, EmptyState, Field, Input, PageHeader, Select, Spinner, Switch, Textarea, cx, useFeedback } from '../ui'
 import { RichField } from '../inbox/Editor'
 
@@ -34,6 +34,7 @@ interface FormState {
   autoReplyEnabled: boolean
   autoReplyBody: string
   assignAfterReply: AssignAfterReply
+  replyFrom: ReplyFrom
   chatEnabled: boolean
   chatTitle: string
   chatGreeting: string
@@ -76,6 +77,16 @@ const ASSIGN_OPTIONS: { id: AssignAfterReply; label: string; hint: string }[] = 
   { id: 'choose', label: 'Choose when sending', hint: 'The composer has an assignee picker next to Send. It starts on the current assignee.' },
 ]
 
+const REPLY_FROM_OPTIONS: { id: ReplyFrom; label: string }[] = [
+  { id: 'mailbox', label: 'Sender name' },
+  { id: 'agent', label: 'Teammate’s name' },
+  { id: 'both', label: 'Teammate’s name from sender name' },
+]
+const replyFromExample = (form: { name: string; fromName: string; replyFrom: ReplyFrom }, agent: string) => {
+  const sender = form.fromName.trim() || form.name.trim() || 'Acme Support'
+  return form.replyFrom === 'agent' ? agent : form.replyFrom === 'both' ? `${agent} from ${sender}` : sender
+}
+
 const PRESETS: { id: string; label: string; smtpHost: string; smtpPort: number; smtpSecurity: Security; imapHost: string; imapPort: number }[] = [
   { id: 'google', label: 'Google Workspace or Gmail', smtpHost: 'smtp.gmail.com', smtpPort: 587, smtpSecurity: 'starttls', imapHost: 'imap.gmail.com', imapPort: 993 },
   { id: 'microsoft', label: 'Microsoft 365', smtpHost: 'smtp.office365.com', smtpPort: 587, smtpSecurity: 'starttls', imapHost: 'outlook.office365.com', imapPort: 993 },
@@ -107,6 +118,7 @@ const initial = (m?: Mailbox): FormState => ({
   autoReplyEnabled: m?.autoReplyEnabled ?? false,
   autoReplyBody: m?.autoReplyBody ?? '',
   assignAfterReply: m?.assignAfterReply ?? 'replier',
+  replyFrom: m?.replyFrom ?? 'mailbox',
   chatEnabled: m?.chatEnabled ?? false,
   chatTitle: m?.chat?.title ?? 'Chat with us',
   chatGreeting: m?.chat?.greeting ?? '',
@@ -154,6 +166,7 @@ export function MailboxForm({ mailbox, onSaved, compact = false }: { mailbox?: M
   const client = useQueryClient()
   const { toast } = useFeedback()
   const [form, setForm] = useState<FormState>(() => initial(mailbox))
+  const { user } = useSession()
   const [error, setError] = useState<string | null>(null)
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }))
   const text = (key: keyof FormState) => (e: { target: { value: string } }) => set(key, e.target.value as never)
@@ -230,6 +243,17 @@ export function MailboxForm({ mailbox, onSaved, compact = false }: { mailbox?: M
           <Field label="Email address">{(id) => <Input id={id} type="email" required value={form.email} onChange={text('email')} placeholder="support@yourcompany.com" />}</Field>
           <Field label="Sender name" hint="Customers see this in their inbox. Defaults to the mailbox name.">
             {(id) => <Input id={id} value={form.fromName} onChange={text('fromName')} placeholder={form.name || 'Acme Support'} />}
+          </Field>
+          <Field label="Name on replies" hint={`Customers see “${replyFromExample(form, user.name.trim() || 'Jane')}”. Automatic replies always use the sender name.`}>
+            {(id) => (
+              <Select id={id} value={form.replyFrom} onChange={(e) => set('replyFrom', e.target.value as ReplyFrom)}>
+                {REPLY_FROM_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                  </option>
+                ))}
+              </Select>
+            )}
           </Field>
           {!compact && (
             <fieldset>
