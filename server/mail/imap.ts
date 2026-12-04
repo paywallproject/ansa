@@ -54,6 +54,33 @@ export async function testImap(s: ImapSettings): Promise<{ messages: number }> {
 
 const IMPORT_DAYS = 30
 
+/**
+ * Mail servers drop connections now and then. While the last good check is this recent, a dropped connection is only
+ * logged: the next check almost always gets through, and a red banner that clears itself a minute later just worries
+ * people. A drop that keeps happening for longer than this is shown.
+ */
+export const BRIEF_DROP_MS = 5 * 60_000
+
+/** True for a network hiccup (connection closed or reset, a timeout), as opposed to a wrong password, host or folder. */
+export function isBriefDrop(err: unknown): boolean {
+  const e = (err ?? {}) as { code?: string; message?: string; authenticationFailed?: boolean; responseText?: string }
+  if (e.authenticationFailed) return false
+  if (['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ETIMEOUT', 'ESOCKET', 'NoConnection', 'ClosedAfterConnectTLS', 'ClosedAfterConnectText', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT'].includes(e.code ?? '')) return true
+  return /connection (?:closed|reset|not available|lost)|socket (?:closed|hang up|timeout)|unexpected close|timed? ?out/i.test(`${e.message ?? ''} ${e.responseText ?? ''}`)
+}
+
+/** Record a failed check, unless it is a brief drop and mail was fetched a moment ago. Returns true when it was shown. */
+function reportFailure(mailboxId: number, message: string, brief: boolean): boolean {
+  const mailbox = get<Pick<MailboxRow, 'email' | 'last_sync_at'>>('SELECT email, last_sync_at FROM mailboxes WHERE id = ?', mailboxId)
+  if (brief && mailbox?.last_sync_at && Date.now() - mailbox.last_sync_at < BRIEF_DROP_MS) {
+    console.warn(`[imap ${mailbox.email}] ${message}; trying again (last good check ${Math.round((Date.now() - mailbox.last_sync_at) / 1000)}s ago)`)
+    return false
+  }
+  run('UPDATE mailboxes SET sync_status = ?, sync_error = ? WHERE id = ?', 'error', message, mailboxId)
+  publish({ type: 'mailbox', id: mailboxId })
+  return true
+}
+
 class MailboxWorker {
   private client: ImapFlow | null = null
   private stopped = false
@@ -91,7 +118,7 @@ class MailboxWorker {
     this.client = client
     client.on('error', (err) => console.error(`[imap ${mailbox.email}]`, err.message))
     client.on('close', () => {
-      if (this.client === client) this.reconnect('Connection closed')
+      if (this.client === client) this.reconnect('Connection closed', true)
     })
     client.on('exists', () => void this.sync())
     try {
@@ -107,16 +134,16 @@ class MailboxWorker {
       }
       this.timer = setInterval(() => void this.sync(), config.imapPollSeconds * 1000)
     } catch (err) {
-      this.reconnect(explainMailError(err))
+      this.reconnect(explainMailError(err), isBriefDrop(err))
     }
   }
 
-  private reconnect(reason: string) {
+  private reconnect(reason: string, brief = false) {
     if (this.stopped) return
     this.teardown()
     this.failures++
     const delay = Math.min(5 * 60_000, 5000 * 2 ** Math.min(this.failures - 1, 6))
-    this.setStatus('error', reason)
+    reportFailure(this.mailboxId, reason, brief)
     if (config.imapPollOnly) return // the next scheduled check tries again
     this.retry = setTimeout(() => void this.start(), delay)
   }
@@ -211,7 +238,7 @@ class MailboxWorker {
       }
     } catch (err) {
       console.error(`[imap] sync failed for mailbox ${this.mailboxId}:`, (err as Error).message)
-      if (this.client === client && !client.usable) this.reconnect(explainMailError(err))
+      if (this.client === client && !client.usable) this.reconnect(explainMailError(err), isBriefDrop(err))
     } finally {
       this.syncing = false
       if (this.again) {
@@ -312,8 +339,7 @@ async function checkWithLimit(mailboxId: number, limitMs: number) {
       if (workers.get(mailboxId) === worker) workers.delete(mailboxId)
     }
     console.error(`[imap] mail check for mailbox ${mailboxId} took longer than ${Math.round(limitMs / 1000)}s and was stopped`)
-    run(`UPDATE mailboxes SET sync_status = 'error', sync_error = ? WHERE id = ?`, 'The mail server stopped answering. Ansa tries again at the next check.', mailboxId)
-    publish({ type: 'mailbox', id: mailboxId })
+    reportFailure(mailboxId, 'The mail server stopped answering. Ansa tries again at the next check.', true)
   } finally {
     clearTimeout(timer)
   }
