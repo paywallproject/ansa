@@ -37,6 +37,11 @@ test('cleanAppHtml keeps only the app-* classes and drops styles', () => {
   const out = html.cleanAppHtml('<ul class="app-list hero"><li class="app-item" style="color:red" onclick="x()"><span class="app-dot app-dot-ok"></span><div class="app-body signature"><a class="app-button btn" href="https://a.test">Go</a></div></li></ul>')
   assert.equal(out, '<ul class="app-list"><li class="app-item"><span class="app-dot app-dot-ok"></span><div class="app-body"><a class="app-button" href="https://a.test" target="_blank" rel="noopener noreferrer nofollow">Go</a></div></li></ul>')
   assert.ok(!html.cleanHtml('<p class="app-list">x</p>').includes('class'), 'mail keeps no classes')
+  assert.equal(
+    html.cleanAppHtml('<details class="app-menu" open><summary class="app-button">As</summary><div class="app-menu-list"><a class="app-menu-item" href="https://a.test"><strong>Jo</strong></a></div></details>'),
+    '<details class="app-menu"><summary class="app-button">As</summary><div class="app-menu-list"><a class="app-menu-item" href="https://a.test" target="_blank" rel="noopener noreferrer nofollow"><strong>Jo</strong></a></div></details>',
+  )
+  assert.ok(!html.cleanHtml('<details><summary>x</summary></details>').includes('details'), 'mail keeps no details')
 })
 
 test('cleanHtml makes links open safely in a new tab', () => {
