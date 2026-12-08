@@ -13,7 +13,8 @@ await import('../platform-node.ts')
 const { migrate, run, get } = await import('../db.ts')
 const { config } = await import('../config.ts')
 const { encrypt } = await import('../crypto.ts')
-const { pollAllMailboxes, stopAllMailboxes } = await import('../mail/imap.ts')
+const { pollAllMailboxes, stopAllMailboxes, isBriefDrop } = await import('../mail/imap.ts')
+const { explainMailError } = await import('../mail/outbound.ts')
 
 // A mail server that says hello and then never answers again.
 const sockets = new Set<net.Socket>()
@@ -87,4 +88,11 @@ test('a dropped connection right after a good check is not shown; one that persi
     await stopAllMailboxes()
     rude.close()
   }
+})
+
+test("Cloudflare's socket error is a brief drop, explained in plain words", () => {
+  const err = new Error('proxy request failed, cannot connect to the specified address')
+  assert.equal(isBriefDrop(err), true)
+  assert.equal(explainMailError(err), 'Could not reach the mail server. If this keeps happening, check the host and port.')
+  assert.equal(isBriefDrop(Object.assign(new Error('Authentication failed'), { authenticationFailed: true })), false)
 })

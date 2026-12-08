@@ -6,6 +6,7 @@ import { config } from './config.ts'
 import { userFromBearer, pruneSessions } from './auth.ts'
 import { prunePresence, pruneVisitors } from './events.ts'
 import { handleMcp } from './mcp.ts'
+import { inbound } from './mail/postshiba.ts'
 import { migrate, run } from './db.ts'
 import { backfillReplyCc, dispatchScheduled, wakeSnoozed } from './services/conversations.ts'
 
@@ -48,6 +49,8 @@ export function createApp() {
 
   // The live chat widget's public routes. Before /api, whose routes all need a signed-in user.
   app.route('/api/chat', chat)
+  // Mail pushed in by a provider's webhook. Signed by the provider, not by a signed-in user.
+  app.route('/api/inbound', inbound)
   app.route('/api', api)
   return app
 }

@@ -55,6 +55,11 @@ export interface Mailbox {
   replyFrom: ReplyFrom
   /** Live chat is turned on for this mailbox. */
   chatEnabled: boolean
+  /** Mail also arrives through a PostShiba inbox's webhook. */
+  postshibaEnabled: boolean
+  /** When the last message came in through PostShiba. */
+  postshibaLastAt: number | null
+  postshibaError: string | null
   counts: FolderCounts
   // Admin-only fields
   signature?: string
@@ -72,6 +77,8 @@ export interface Mailbox {
   imapSameLogin?: boolean
   imapFolder?: string
   importExisting?: boolean
+  postshibaSecretSet?: boolean
+  postshibaApiKeySet?: boolean
   autoReplyEnabled?: boolean
   autoReplyBody?: string
   /** Whether visitors see the chat as online right now. */
