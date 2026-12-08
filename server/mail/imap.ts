@@ -61,12 +61,15 @@ const IMPORT_DAYS = 30
  */
 export const BRIEF_DROP_MS = 5 * 60_000
 
-/** True for a network hiccup (connection closed or reset, a timeout), as opposed to a wrong password, host or folder. */
+/**
+ * True for a network hiccup (connection closed or reset, a timeout, or Cloudflare's "proxy request failed, cannot connect
+ * to the specified address" when a Worker socket cannot open), as opposed to a wrong password, host or folder.
+ */
 export function isBriefDrop(err: unknown): boolean {
   const e = (err ?? {}) as { code?: string; message?: string; authenticationFailed?: boolean; responseText?: string }
   if (e.authenticationFailed) return false
   if (['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ETIMEOUT', 'ESOCKET', 'NoConnection', 'ClosedAfterConnectTLS', 'ClosedAfterConnectText', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT', 'UPGRADE_TIMEOUT'].includes(e.code ?? '')) return true
-  return /connection (?:closed|reset|not available|lost)|socket (?:closed|hang up|timeout)|unexpected close|timed? ?out/i.test(`${e.message ?? ''} ${e.responseText ?? ''}`)
+  return /connection (?:closed|reset|not available|lost)|socket (?:closed|hang up|timeout)|unexpected close|timed? ?out|proxy request failed|cannot connect to the specified address/i.test(`${e.message ?? ''} ${e.responseText ?? ''}`)
 }
 
 /** Record a failed check, unless it is a brief drop and mail was fetched a moment ago. Returns true when it was shown. */

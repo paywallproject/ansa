@@ -169,7 +169,7 @@ export function InboxPage({ search = false }: { search?: boolean }) {
       else next.add(id)
       return next
     })
-  const needsMail = !search && mailbox && !mailbox.imapEnabled && total === 0 && folder === 'unassigned'
+  const needsMail = !search && mailbox && !mailbox.imapEnabled && !mailbox.postshibaEnabled && total === 0 && folder === 'unassigned'
 
   if (selectedId) {
     return <ConversationView key={selectedId} id={selectedId} onBack={() => open(null)} onDone={done} />

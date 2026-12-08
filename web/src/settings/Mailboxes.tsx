@@ -30,6 +30,9 @@ interface FormState {
   imapFolder: string
   importExisting: boolean
   sameLogin: boolean
+  postshibaEnabled: boolean
+  postshibaSecret: string
+  postshibaApiKey: string
   signature: string
   autoReplyEnabled: boolean
   autoReplyBody: string
@@ -114,6 +117,10 @@ const initial = (m?: Mailbox): FormState => ({
   imapFolder: m?.imapFolder ?? 'INBOX',
   importExisting: m?.importExisting ?? false,
   sameLogin: m ? (m.imapSameLogin ?? m.imapUser === m.smtpUser) : true,
+  // On while either value is saved, so a half-finished setup is not hidden.
+  postshibaEnabled: !!(m?.postshibaEnabled || m?.postshibaSecretSet || m?.postshibaApiKeySet),
+  postshibaSecret: '',
+  postshibaApiKey: '',
   signature: m?.signature ?? '',
   autoReplyEnabled: m?.autoReplyEnabled ?? false,
   autoReplyBody: m?.autoReplyBody ?? '',
@@ -217,7 +224,7 @@ export function MailboxForm({ mailbox, onSaved, compact = false }: { mailbox?: M
     onSuccess: async ({ mailbox: saved }) => {
       await client.invalidateQueries({ queryKey: ['mailboxes'] })
       toast(mailbox ? 'Mailbox saved' : 'Mailbox added')
-      setForm((f) => ({ ...f, smtpPassword: '', imapPassword: '' }))
+      setForm((f) => ({ ...f, smtpPassword: '', imapPassword: '', postshibaSecret: '', postshibaApiKey: '' }))
       onSaved(saved)
     },
     onError: (err: Error) => setError(err.message),
@@ -369,6 +376,8 @@ export function MailboxForm({ mailbox, onSaved, compact = false }: { mailbox?: M
           </>
         )}
       </Section>
+
+      {mailbox && !compact && <PostShibaSection form={form} set={set} mailbox={mailbox} />}
 
       {!compact && (
         <>
@@ -589,15 +598,71 @@ function LiveChatSection({
  * A mail password. Once one is saved, there is no empty password box: browsers and password managers fill
  * empty boxes with a saved login, which would be tested and saved as the mail password. "Change" opens one.
  */
-function PasswordField({ saved, value, onChange, hint }: { saved: boolean; value: string; onChange: (value: string) => void; hint?: string }) {
+/** Receiving through a PostShiba inbox's webhook, alongside or instead of IMAP. See server/mail/postshiba.ts. */
+function PostShibaSection({ form, set, mailbox }: { form: FormState; set: <K extends keyof FormState>(key: K, value: FormState[K]) => void; mailbox: Mailbox }) {
+  const { appUrl } = useSession()
+  const [copied, setCopied] = useState(false)
+  const url = `${appUrl}/api/inbound/postshiba/${mailbox.id}`
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* the URL stays selectable */
+    }
+  }
+  return (
+    <Section
+      title="Receiving (PostShiba)"
+      description={`PostShiba sends each new email to ${brand()} the moment it arrives. Use it alongside IMAP or instead of it. A message that comes both ways is kept once.`}
+    >
+      <Switch checked={form.postshibaEnabled} onChange={(v) => set('postshibaEnabled', v)} label="Receive email from a PostShiba inbox" />
+      {form.postshibaEnabled && (
+        <>
+          <Field label="Webhook URL" hint="In PostShiba, open the inbox, select the Webhook pill, paste this as the Webhook URL and choose the PostShiba JSON format.">
+            {() => (
+              <div className="flex items-start gap-2">
+                <code className="min-w-0 flex-1 rounded-lg border border-line-strong bg-sunken px-3 py-2 font-mono text-xs break-all text-fg-2 select-all">{url}</code>
+                <Button icon={copied ? <Check /> : <Copy />} onClick={() => void copy()}>
+                  {copied ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            )}
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <PasswordField
+              label="Signing secret"
+              savedText="Saved signing secret"
+              saved={!!mailbox.postshibaSecretSet}
+              value={form.postshibaSecret}
+              onChange={(v) => set('postshibaSecret', v)}
+              hint="From the same Webhook dialog in PostShiba."
+            />
+            <PasswordField
+              label="API key"
+              savedText="Saved API key"
+              saved={!!mailbox.postshibaApiKeySet}
+              value={form.postshibaApiKey}
+              onChange={(v) => set('postshibaApiKey', v)}
+              hint={`A PostShiba API key from a team admin. ${brand()} uses it to fetch each original email.`}
+            />
+          </div>
+        </>
+      )}
+    </Section>
+  )
+}
+
+function PasswordField({ saved, value, onChange, hint, label = 'Password', savedText = 'Saved password' }: { saved: boolean; value: string; onChange: (value: string) => void; hint?: string; label?: string; savedText?: string }) {
   const [changing, setChanging] = useState(false)
   if (saved && !changing && !value) {
     return (
-      <Field label="Password" hint="Saved. It is kept unless you change it.">
+      <Field label={label} hint="Saved. It is kept unless you change it.">
         {(id) => (
           <div className="flex h-9 items-center gap-2 rounded-lg border border-line-strong bg-sunken pr-1 pl-3">
             <span id={id} className="min-w-0 flex-1 truncate text-sm text-fg-2">
-              Saved password
+              {savedText}
             </span>
             <Button size="sm" variant="ghost" onClick={() => setChanging(true)}>
               Change
@@ -608,7 +673,7 @@ function PasswordField({ saved, value, onChange, hint }: { saved: boolean; value
     )
   }
   return (
-    <Field label="Password" hint={saved ? 'Type the new password. Cancel keeps the saved one.' : hint}>
+    <Field label={label} hint={saved ? `Type the new ${label.toLowerCase()}. Cancel keeps the saved one.` : hint}>
       {(id) => (
         <div className="flex items-center gap-2">
           <Input
@@ -641,14 +706,21 @@ function PasswordField({ saved, value, onChange, hint }: { saved: boolean; value
   )
 }
 
+/** Server errors often lack a full stop ("Connection closed"); add one so the next sentence does not run on. */
+const sentence = (text: string | null) => (text ? (/[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`) : '')
+
 function SyncStatus({ mailbox }: { mailbox: Mailbox }) {
   const client = useQueryClient()
   const sync = useMutation({ mutationFn: () => api.post(`/mailboxes/${mailbox.id}/sync`), onSettled: () => void client.invalidateQueries({ queryKey: ['mailboxes'] }) })
+  if (mailbox.postshibaEnabled && mailbox.postshibaError) return <Banner kind="danger"><strong>PostShiba:</strong> {sentence(mailbox.postshibaError)}</Banner>
+  if (!mailbox.imapEnabled && mailbox.postshibaEnabled) {
+    return <Banner kind="ok">Receiving email through PostShiba. {mailbox.postshibaLastAt ? `Last message ${ago(mailbox.postshibaLastAt).toLowerCase()}.` : 'No message has arrived yet.'}</Banner>
+  }
   if (!mailbox.imapEnabled) return <Banner kind="warn">This mailbox does not fetch incoming email. Turn on “Fetch incoming email” below to receive conversations.</Banner>
   if (mailbox.syncStatus === 'error') {
     return (
       <Banner kind="danger" action={<Button size="sm" loading={sync.isPending} onClick={() => sync.mutate()} icon={<RefreshCw className="size-3.5" aria-hidden />}>Retry</Button>}>
-        <strong>Cannot fetch email.</strong> {mailbox.syncError} {brand()} keeps retrying.
+        <strong>Cannot fetch email.</strong> {sentence(mailbox.syncError)} {brand()} keeps retrying.
       </Banner>
     )
   }
@@ -749,8 +821,8 @@ export function MailboxesSettings() {
                 <span className="block text-sm font-medium">{m.name}</span>
                 <span className="block truncate text-[13px] text-fg-3">{m.email}</span>
               </span>
-              <span className={cx('text-[13px]', m.syncStatus === 'error' ? 'text-danger' : m.syncStatus === 'ok' ? 'text-ok' : 'text-fg-3')}>
-                {m.syncStatus === 'error' ? 'Connection problem' : !m.imapEnabled ? 'Not receiving' : m.syncStatus === 'ok' ? 'Receiving email' : 'Connecting…'}
+              <span className={cx('text-[13px]', m.syncStatus === 'error' || m.postshibaError ? 'text-danger' : m.syncStatus === 'ok' || (!m.imapEnabled && m.postshibaEnabled) ? 'text-ok' : 'text-fg-3')}>
+                {m.syncStatus === 'error' || m.postshibaError ? 'Connection problem' : !m.imapEnabled ? (m.postshibaEnabled ? 'Receiving via PostShiba' : 'Not receiving') : m.syncStatus === 'ok' ? 'Receiving email' : 'Connecting…'}
               </span>
               <ChevronRight className="size-4 text-fg-3" aria-hidden />
             </Link>

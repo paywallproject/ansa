@@ -152,6 +152,8 @@ export function explainMailError(err: unknown): string {
   }
   if (e.code === 'ENOTFOUND' || e.code === 'EDNS') return 'Could not find that server. Check the host name.'
   if (e.code === 'ECONNREFUSED') return 'The server refused the connection. Check the port.'
+  // A Cloudflare Worker's socket says this when the connection cannot be opened at all (server down or unreachable).
+  if (/proxy request failed|cannot connect to the specified address|network connection lost/i.test(text)) return 'Could not reach the mail server. If this keeps happening, check the host and port.'
   if (e.code === 'ETIMEDOUT' || e.code === 'ECONNECTION' || e.code === 'ESOCKET') return `Could not connect: ${e.message || 'timed out'}. Check the host, port and security setting.`
   return (e.response || e.message || 'Unknown mail error').slice(0, 400)
 }

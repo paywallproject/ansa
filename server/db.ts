@@ -395,6 +395,14 @@ const migrations: string[] = [
   -- or 'both' ("Tyler from Acme Support"). Automatic replies always use the mailbox's.
   ALTER TABLE mailboxes ADD COLUMN reply_from TEXT NOT NULL DEFAULT 'mailbox';
   `,
+  `
+  -- Receiving through a PostShiba inbox's webhook (server/mail/postshiba.ts): its signing secret and an API key
+  -- to fetch each message's raw MIME, both encrypted. On when both are set.
+  ALTER TABLE mailboxes ADD COLUMN postshiba_secret_enc TEXT NOT NULL DEFAULT '';
+  ALTER TABLE mailboxes ADD COLUMN postshiba_api_key_enc TEXT NOT NULL DEFAULT '';
+  ALTER TABLE mailboxes ADD COLUMN postshiba_last_at INTEGER;
+  ALTER TABLE mailboxes ADD COLUMN postshiba_error TEXT;
+  `,
 ]
 
 export function migrate() {

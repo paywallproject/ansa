@@ -19,6 +19,7 @@ import {
 import { agentActive, allPresence, leavePresence, subscribe, touchPresence, viewersOf } from './events.ts'
 import { ASSIGN_AFTER_REPLY, REPLY_FROM, explainMailError, loginUser, testSmtp, type MailboxRow } from './mail/outbound.ts'
 import { restartMailbox, syncMailboxNow, testImap } from './mail/imap.ts'
+import { postshibaConfigured, type PostShibaMailbox } from './mail/postshiba.ts'
 import { cleanHtml, htmlToText } from './mail/html.ts'
 import { deliveryDetails, designedHtml } from './mail/original.ts'
 import { simpleParser } from 'mailparser'
@@ -387,6 +388,9 @@ function serializeMailbox(m: MailboxRow, admin: boolean) {
     assignAfterReply: m.assign_after_reply,
     replyFrom: m.reply_from,
     chatEnabled: !!(m as ChatMailbox).chat_enabled,
+    postshibaEnabled: postshibaConfigured(m),
+    postshibaLastAt: (m as PostShibaMailbox).postshiba_last_at,
+    postshibaError: postshibaConfigured(m) ? (m as PostShibaMailbox).postshiba_error : null,
   }
   if (!admin) return base
   return {
@@ -411,6 +415,8 @@ function serializeMailbox(m: MailboxRow, admin: boolean) {
     /** Whether visitors see the chat as online right now. */
     chatOnline: !!(m as ChatMailbox).chat_enabled && chatOnline(m as ChatMailbox),
     chat: chatSettingsOf(m as ChatMailbox),
+    postshibaSecretSet: !!(m as PostShibaMailbox).postshiba_secret_enc,
+    postshibaApiKeySet: !!(m as PostShibaMailbox).postshiba_api_key_enc,
   }
 }
 
@@ -460,6 +466,11 @@ function applyMailboxFields(id: number, data: Record<string, any>) {
     // "Use the same login as SMTP": mirror the SMTP credentials, including an already-saved password.
     run('UPDATE mailboxes SET imap_user = smtp_user, imap_pass_enc = smtp_pass_enc WHERE id = ?', id)
   }
+  if (typeof data.postshibaSecret === 'string' && data.postshibaSecret.trim()) set('postshiba_secret_enc', encrypt(data.postshibaSecret.trim()))
+  if (typeof data.postshibaApiKey === 'string' && data.postshibaApiKey.trim()) set('postshiba_api_key_enc', encrypt(data.postshibaApiKey.trim()))
+  // New values deserve a fresh start: the last error was probably about the old ones.
+  if ([data.postshibaSecret, data.postshibaApiKey].some((v) => typeof v === 'string' && v.trim())) run('UPDATE mailboxes SET postshiba_error = NULL WHERE id = ?', id)
+  if (data.postshibaEnabled === false) run("UPDATE mailboxes SET postshiba_secret_enc = '', postshiba_api_key_enc = '', postshiba_error = NULL WHERE id = ?", id)
   if (data.imapFolder !== undefined) set('imap_folder', str(data.imapFolder, 200) || 'INBOX')
   if (typeof data.importExisting === 'boolean') set('import_existing', data.importExisting)
   if (typeof data.autoReplyEnabled === 'boolean') set('auto_reply_enabled', data.autoReplyEnabled)

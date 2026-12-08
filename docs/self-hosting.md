@@ -145,6 +145,62 @@ If your Workspace admin disabled app passwords, ask them to allow them for this 
 
 Ansa only reads mail. It does not delete or move anything in your Google inbox. By default it imports mail that arrives after you connect; tick **Import the last 30 days** to bring in recent history.
 
+## Receive through PostShiba
+
+A [PostShiba](https://app.postshiba.com) inbox can send each new email to Ansa the moment it arrives, as well as or instead of IMAP. Use it when the mail server's IMAP is slow, unreliable or blocks Cloudflare. Replies still go out through the mailbox's SMTP settings.
+
+How it works: mail reaches a PostShiba inbox, PostShiba POSTs it to Ansa's webhook URL with a signature, and Ansa fetches the original email from PostShiba's API and files it like any other. A message that also arrives over IMAP is kept once.
+
+You need a PostShiba team admin account. The API key must belong to a team admin, because PostShiba does not give the original email to other users.
+
+### 1. Make a PostShiba inbox
+
+In PostShiba, open **Inbound → Inboxes → Issue inbox**:
+
+- **Name:** for example `Support`.
+- **Sending domain:** your domain, for example `example.com`.
+- **Where should mail land?:** **A subdomain** (`inbound.example.com`). Do not pick the root domain while your normal mail server still receives mail for it.
+- **Address:** `support`. The inbox is then `support@inbound.example.com`.
+- Leave **Forward to** and the webhook empty for now. Select **Issue inbox**.
+
+Publish the MX record the inbox page shows for `inbound.example.com` at your DNS host, and wait for the inbox to show as verified.
+
+No DNS access? Make a hosted inbox over the API instead. It gets a generated `@inbound.postshiba.com` address and needs no DNS:
+
+```sh
+curl -sS -X POST https://app.postshiba.com/api/v1/teams/YOUR_TEAM_ID/inboxes \
+  -H "Authorization: Bearer YOUR_API_KEY" -H "Content-Type: application/json" \
+  -d '{"inbox": {"name": "Support"}}'
+```
+
+The `address` in the answer is the inbox's address.
+
+### 2. Connect it to Ansa
+
+1. In Ansa, open **Settings → Mailboxes →** your mailbox, turn on **Receive email from a PostShiba inbox**, and copy the **Webhook URL**.
+2. In PostShiba, open the inbox and select the **Webhook** pill. Paste the URL, choose **PostShiba JSON**, select **Save webhook**, and copy the **Signing secret**.
+3. Back in Ansa, paste the **Signing secret**, plus an **API key** from a PostShiba team admin (PostShiba → API keys). Save.
+
+### 3. Send your mail to the inbox
+
+At your current mail host, forward the support address to the PostShiba inbox address, for example `support@example.com → support@inbound.example.com`. Keep a copy in the original mailbox if the host offers it, so the mail also stays there. On MXroute or another DirectAdmin host this is **E-mail Accounts → Forwarders**.
+
+To move the whole address to PostShiba later, point the domain's MX at PostShiba instead. That is a separate step and changes where all mail for the domain goes.
+
+### 4. Check it
+
+Send an email to the support address from another account. It should appear in Ansa within seconds. PostShiba's Webhook dialog shows **Last success**, and the mailbox page in Ansa shows when the last message came in.
+
+If it does not arrive:
+
+- The mailbox page in Ansa shows a **PostShiba:** warning when the API key is refused or does not belong to a team admin.
+- PostShiba's Webhook dialog shows **Last failure**. A `401` there means the signing secret in Ansa is not the one from this inbox.
+- PostShiba retries a failed webhook, so mail that arrived while something was wrong comes in once it is fixed.
+
+Inbound mail counts against your PostShiba team's hourly allowance, which equals the sum of your clusters' hourly send caps. Over it, senders are told to try again later.
+
+You can leave IMAP on as well, for example to pick up mail that reached the old server before the forwarder was set up. Turn off **Fetch incoming email** once you no longer need it.
+
 ## Import from Help Scout
 
 Open **Settings → Import**. Help Scout gives out conversations only through its API, so you create a private app there first.
