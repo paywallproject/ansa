@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Download, ExternalLink, X } from 'lucide-react'
 import { fileSize } from '../lib/format'
 
@@ -19,10 +19,12 @@ export const isViewableDocument = (mime: string) => mime === 'application/pdf' |
  */
 export const trapsNewTabs = () => typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true
 
+const PdfView = lazy(() => import('./PdfView'))
+
 const downloadUrl = (url: string) => `${url}${url.includes('?') ? '&' : '?'}download`
 
-/** A PDF or text file over the page, with a way to close it. */
-export function DocumentViewer({ file, onClose }: { file: LightboxImage; onClose: () => void }) {
+/** A PDF or text file over the page, with a way to close it. The app draws it itself: iOS shows nothing for a PDF in a frame. */
+export function DocumentViewer({ file, onClose }: { file: LightboxImage & { mime: string }; onClose: () => void }) {
   const closeButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -44,7 +46,7 @@ export function DocumentViewer({ file, onClose }: { file: LightboxImage; onClose
   }, [onClose])
   const tool = 'flex size-9 shrink-0 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-white'
   return (
-    <div role="dialog" aria-modal="true" aria-label={`File: ${file.filename}`} className="safe-pad animate-fade fixed inset-0 z-[70] flex flex-col bg-black/90">
+    <div role="dialog" aria-modal="true" aria-label={`File: ${file.filename}`} className="safe-pad animate-fade fixed inset-0 z-[70] flex flex-col bg-neutral-900">
       <div className="flex h-14 shrink-0 items-center gap-1 pr-2 pl-4 text-white">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{file.filename}</p>
@@ -57,8 +59,14 @@ export function DocumentViewer({ file, onClose }: { file: LightboxImage; onClose
           <X className="size-5" aria-hidden />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-white [-webkit-overflow-scrolling:touch]">
-        <iframe src={file.url} title={file.filename} className="block h-full w-full border-0" />
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        {file.mime === 'application/pdf' ? (
+          <Suspense fallback={<p className="py-16 text-center text-sm text-white/60">Loading…</p>}>
+            <PdfView url={file.url} />
+          </Suspense>
+        ) : (
+          <TextView url={file.url} />
+        )}
       </div>
     </div>
   )
@@ -190,4 +198,22 @@ function Lightbox({ items, index, onIndex, onClose }: { items: LightboxImage[]; 
       </div>
     </div>
   )
+}
+
+function TextView({ url }: { url: string }) {
+  const [text, setText] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    fetch(url, { credentials: 'same-origin' })
+      .then((response) => (response.ok ? response.text() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((body) => !cancelled && setText(body))
+      .catch(() => !cancelled && setFailed(true))
+    return () => {
+      cancelled = true
+    }
+  }, [url])
+  if (failed) return <p className="py-16 text-center text-sm text-white/70">This file could not be shown. Download it to open it.</p>
+  if (text === null) return <p className="py-16 text-center text-sm text-white/60">Loading…</p>
+  return <pre className="m-3 rounded-md bg-white p-4 font-mono text-[13px] whitespace-pre-wrap text-neutral-900 [overflow-wrap:anywhere]">{text}</pre>
 }
