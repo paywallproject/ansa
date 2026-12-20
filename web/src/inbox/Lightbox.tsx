@@ -10,6 +10,60 @@ export interface LightboxImage {
 
 export const isImageType = (mime: string) => /^image\/(png|jpe?g|gif|webp)$/.test(mime)
 
+/** Files the server lets the browser show (see INLINE_SAFE in server/api.ts), other than images. */
+export const isViewableDocument = (mime: string) => mime === 'application/pdf' || mime === 'text/plain'
+
+/**
+ * An iPhone or iPad home screen app opens a new tab of its own site inside the app, with no browser bar and no
+ * way back. There, files open in the app's own viewer instead. (navigator.standalone exists only on iOS.)
+ */
+export const trapsNewTabs = () => typeof navigator !== 'undefined' && (navigator as Navigator & { standalone?: boolean }).standalone === true
+
+const downloadUrl = (url: string) => `${url}${url.includes('?') ? '&' : '?'}download`
+
+/** A PDF or text file over the page, with a way to close it. */
+export function DocumentViewer({ file, onClose }: { file: LightboxImage; onClose: () => void }) {
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null
+    closeButton.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    document.addEventListener('keydown', onKey, true)
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      document.body.style.overflow = overflow
+      previous?.focus?.()
+    }
+  }, [onClose])
+  const tool = 'flex size-9 shrink-0 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-white'
+  return (
+    <div role="dialog" aria-modal="true" aria-label={`File: ${file.filename}`} className="safe-pad animate-fade fixed inset-0 z-[70] flex flex-col bg-black/90">
+      <div className="flex h-14 shrink-0 items-center gap-1 pr-2 pl-4 text-white">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{file.filename}</p>
+          {file.size ? <p className="text-xs text-white/60 tabular-nums">{fileSize(file.size)}</p> : null}
+        </div>
+        <a href={downloadUrl(file.url)} download={file.filename} aria-label="Download" title="Download" className={tool}>
+          <Download className="size-[18px]" aria-hidden />
+        </a>
+        <button ref={closeButton} type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} className={tool}>
+          <X className="size-5" aria-hidden />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto bg-white [-webkit-overflow-scrolling:touch]">
+        <iframe src={file.url} title={file.filename} className="block h-full w-full border-0" />
+      </div>
+    </div>
+  )
+}
+
 const LightboxContext = createContext<(url: string, fallback?: LightboxImage) => void>(() => {})
 /** Open an image over the page. Pass the image's URL; it opens in the set it belongs to, so the arrows work. */
 export const useLightbox = () => useContext(LightboxContext)
@@ -84,12 +138,14 @@ function Lightbox({ items, index, onIndex, onClose }: { items: LightboxImage[]; 
             {image.size ? fileSize(image.size) : ''}
           </p>
         </div>
-        <a href={`${image.url}${image.url.includes('?') ? '&' : '?'}download`} download={image.filename} aria-label="Download" title="Download" className={tool}>
+        <a href={downloadUrl(image.url)} download={image.filename} aria-label="Download" title="Download" className={tool}>
           <Download className="size-[18px]" aria-hidden />
         </a>
-        <a href={image.url} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className={tool}>
-          <ExternalLink className="size-[18px]" aria-hidden />
-        </a>
+        {!trapsNewTabs() && (
+          <a href={image.url} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab" className={tool}>
+            <ExternalLink className="size-[18px]" aria-hidden />
+          </a>
+        )}
         <button ref={closeButton} type="button" aria-label="Close" title="Close (Esc)" onClick={onClose} className={tool}>
           <X className="size-5" aria-hidden />
         </button>
