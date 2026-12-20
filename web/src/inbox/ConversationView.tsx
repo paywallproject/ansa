@@ -49,7 +49,7 @@ import { Avatar, Button, EmptyState, Input, MenuDivider, MenuItem, MenuLabel, Mo
 import { Composer, type ComposerHandle } from './Composer'
 import { EditorArea, EditorToolbar, editorHtml, isBodyImage, lineHtml, paragraphHtml, useBodyImages, useRichEditor } from './Editor'
 import { STATUS_DOT, statusOptions, workspace } from '../lib/workspace'
-import { LightboxProvider, isImageType, useLightbox, type LightboxImage } from './Lightbox'
+import { DocumentViewer, LightboxProvider, isImageType, isViewableDocument, trapsNewTabs, useLightbox, type LightboxImage } from './Lightbox'
 import { useZone, zonedLabel } from '../lib/timezone'
 import { CustomerPanel } from './CustomerPanel'
 import { useSheetDrag } from '../lib/sheetDrag'
@@ -1998,6 +1998,9 @@ const stripTags = (html: string) => {
 function AttachmentChip({ file }: { file: Attachment }) {
   const lightbox = useLightbox()
   const isImage = isImageType(file.mime)
+  // In the iPhone home screen app a new tab cannot be left, so a PDF opens in the app's own viewer there.
+  const [viewing, setViewing] = useState(false)
+  const inApp = !isImage && isViewableDocument(file.mime) && trapsNewTabs()
   const chip = 'group flex h-11 max-w-64 items-center gap-2.5 rounded-lg border border-line bg-surface pr-3 pl-1.5 text-left transition-colors hover:border-line-strong hover:bg-sunken'
   const label = (
     <span className="min-w-0">
@@ -2014,6 +2017,13 @@ function AttachmentChip({ file }: { file: Attachment }) {
           {label}
           <Expand className="size-3.5 shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
         </button>
+      ) : inApp ? (
+        <button type="button" onClick={() => setViewing(true)} aria-label={`View ${file.filename}`} className={chip}>
+          <span className="flex size-8 items-center justify-center rounded-md bg-sunken text-fg-3">
+            <FileText className="size-4" aria-hidden />
+          </span>
+          {label}
+        </button>
       ) : (
         <a href={file.url} target="_blank" rel="noreferrer" className={chip}>
           <span className="flex size-8 items-center justify-center rounded-md bg-sunken text-fg-3">
@@ -2023,6 +2033,7 @@ function AttachmentChip({ file }: { file: Attachment }) {
           <Download className="size-3.5 shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
         </a>
       )}
+      {viewing && <DocumentViewer file={file} onClose={() => setViewing(false)} />}
     </li>
   )
 }

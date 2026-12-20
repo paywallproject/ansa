@@ -918,7 +918,8 @@ api.get('/attachments/:id/:name?', (c) => {
       'Content-Type': inline ? file.mime : 'application/octet-stream',
       'Content-Length': String(file.size),
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encoded}`,
-      'Content-Security-Policy': "default-src 'none'; sandbox",
+      // The app shows a PDF in its own viewer, in a frame, so only Ansa's own pages may frame it.
+      'Content-Security-Policy': `default-src 'none'; sandbox${inline ? "; frame-ancestors 'self'" : ''}`,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, max-age=86400',
     },
