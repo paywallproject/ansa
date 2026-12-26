@@ -26,6 +26,9 @@ export const APP_CLASSES = [
 /** Tags an app may use beyond the mail subset: a `<details>` dropdown, which needs no script. */
 const APP_TAGS = [...ALLOWED_TAGS, 'details', 'summary']
 
+/** Starts the message inside a forward. The sender's signature goes above it, under their own words. */
+export const FORWARD_MARK = '<div>---------- Forwarded message ---------</div>'
+
 /** Clean untrusted HTML (incoming mail, editor output) down to a small, safe subset. */
 export function cleanHtml(html: string): string {
   return sanitizeHtml(html, options()).trim()

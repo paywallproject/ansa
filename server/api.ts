@@ -50,6 +50,7 @@ import {
 } from './services/conversations.ts'
 import { AppError, createCustomer, getCustomer, isEmail, listCustomers, normEmail, updateCustomer } from './services/customers.ts'
 import { attachmentFile, removeFiles, storeAttachment } from './services/attachments.ts'
+import { forwardMessage, prepareForward } from './services/forward.ts'
 import { buildReport } from './services/reports.ts'
 import { runWorkflows } from './services/workflows.ts'
 import { createApp as createIntegration, deleteApp, getApp, listApps, listDeliveries, sidebarsFor, testApp, updateApp } from './services/apps.ts'
@@ -801,6 +802,41 @@ api.delete('/conversations/:id/presence', (c) => {
 api.get('/threads/:id/full', (c) => {
   assertThread(c.get('user'), idParam(c.req.param('id')))
   return c.json({ html: getQuotedHtml(idParam(c.req.param('id'))) })
+})
+
+// What forwarding this message would send, to look over first. POST /threads/:id/forward sends it.
+api.get('/threads/:id/forward', (c) => {
+  const id = idParam(c.req.param('id'))
+  assertThread(c.get('user'), id)
+  return c.json(prepareForward(id))
+})
+
+api.post('/threads/:id/forward', async (c) => {
+  const id = idParam(c.req.param('id'))
+  assertThread(c.get('user'), id)
+  const data = await body(c)
+  const original = prepareForward(id)
+  const mailboxId = data.mailboxId === undefined ? original.mailboxId : int(data.mailboxId)
+  assertMailbox(c.get('user'), mailboxId)
+  const ids = (value: unknown) => (Array.isArray(value) ? value.map(int) : undefined)
+  const created = forwardMessage(
+    id,
+    {
+      mailboxId,
+      customerEmail: str(data.to, 200),
+      subject: str(data.subject) || original.subject,
+      bodyHtml: String(data.bodyHtml ?? ''),
+      assigneeId: data.assigneeId === undefined ? undefined : data.assigneeId === null ? null : int(data.assigneeId),
+      cc: data.cc,
+      bcc: data.bcc,
+      attachmentIds: ids(data.attachmentIds),
+      sendAt: Number(data.sendAt) > 0 ? Number(data.sendAt) : undefined,
+    },
+    // The original's files to send. Left out: all of them.
+    ids(data.forwardAttachmentIds),
+    { ...actorOf(c), userId: c.get('user').id },
+  )
+  return c.json({ conversation: conversationFor(c, created.id) }, 201)
 })
 
 // "Show original": the email as it arrived. Kept for mail received since this feature; older mail has none.

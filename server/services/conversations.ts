@@ -366,6 +366,14 @@ function addEvent(conversationId: number, actor: Actor, event: Record<string, un
   ).id
 }
 
+/** Say in a conversation's timeline that one of its messages was forwarded, and where to find that. */
+export function recordForward(threadId: number, forwardId: number, actor: Actor) {
+  const from = get<{ id: number; mailbox_id: number }>('SELECT c.id, c.mailbox_id FROM conversations c JOIN threads t ON t.conversation_id = c.id WHERE t.id = ?', threadId)!
+  const to = get<{ email: string }>('SELECT cu.email FROM customers cu JOIN conversations c ON c.customer_id = cu.id WHERE c.id = ?', forwardId)!.email
+  addEvent(from.id, actor, { kind: 'forwarded', to, conversationId: forwardId })
+  touch(from.id, from.mailbox_id, 'updated', actor)
+}
+
 /**
  * Put uploaded files on a new message. Images its body shows become inline files of the message (sent as
  * parts of the email, not listed as attachments); the rest are attached files.

@@ -732,3 +732,60 @@ test('MCP: files uploaded, attached and shown in the body, on replies, notes and
   await call(agentToken, 'PUT', `/conversations/${conv.id}/draft`, { kind: 'reply', bodyHtml: '', attachmentIds: [] })
   assert.equal((await call(agentToken, 'GET', `/conversations/${conv.id}`)).data.conversation.draft, null)
 })
+
+test('forwarding: a sent reply goes to someone else with its files, and the original says so', async () => {
+  const { storeAttachment, attachmentFile } = await import('../services/attachments.ts')
+  const id = conversations.createConversation({ mailboxId: billing, customerEmail: 'fay@example.com', customerName: 'Fay', subject: 'Invoice', bodyHtml: '<p>Send it please</p>', kind: 'customer' }, { userId: null, via: 'email' }).id
+  const store = (filename: string, mime: string) => storeAttachment(new TextEncoder().encode(filename), { filename, mime, uploadedBy: adminId })
+  const pdf = store('invoice.pdf', 'application/pdf')
+  const terms = store('terms.pdf', 'application/pdf')
+  const logo = store('logo.png', 'image/png')
+  const reply = conversations.addReply(
+    id,
+    { bodyHtml: `<div>Here it is <img src="${logo.url}"></div>`, attachmentIds: [pdf.id, terms.id], bcc: ['secret@example.com'], skipDelivery: true },
+    { userId: adminId, via: 'web' },
+  )
+
+  const preview = (await call(adminToken, 'GET', `/threads/${reply}/forward`)).data
+  assert.equal(preview.subject, 'Fwd: Invoice')
+  assert.deepEqual(preview.attachments.map((a: any) => a.filename), ['invoice.pdf', 'terms.pdf'])
+  assert.match(preview.html, /Forwarded message.*Ada Admin &lt;billing@acme\.test&gt;.*fay@example\.com.*Here it is/s)
+  assert.doesNotMatch(preview.html, /secret@example/)
+
+  const sent = await call(adminToken, 'POST', `/threads/${reply}/forward`, { to: 'boss@example.com', bodyHtml: '<div>FYI</div>' })
+  assert.equal(sent.status, 201)
+  const forward = sent.data.conversation
+  assert.notEqual(forward.id, id)
+  assert.equal(forward.customer.email, 'boss@example.com')
+  const message = forward.threads.find((t: any) => t.type === 'reply')
+  assert.deepEqual(message.to, ['boss@example.com'])
+  assert.match(message.bodyHtml, /^<div>FYI<\/div>.*Forwarded message.*Here it is/s)
+  assert.deepEqual(message.attachments.map((a: any) => [a.filename, a.inline]).sort(), [['invoice.pdf', false], ['logo.png', true], ['terms.pdf', false]])
+  // Copies, so the original keeps its own files.
+  for (const a of message.attachments) {
+    assert.ok(![pdf.id, terms.id, logo.id].includes(a.id))
+    assert.equal(new TextDecoder().decode(attachmentFile(a.id)!.data), a.filename)
+  }
+  assert.ok(message.bodyHtml.includes(message.attachments.find((a: any) => a.inline).url), 'the image points at its copy')
+
+  const original = conversations.getConversation(id)
+  assert.equal(original.customer.email, 'fay@example.com')
+  const event = original.threads.find((t) => t.event?.kind === 'forwarded')!.event!
+  assert.deepEqual([event.to, event.conversationId], ['boss@example.com', forward.id])
+
+  const one = await call(adminToken, 'POST', `/threads/${reply}/forward`, { to: 'boss@example.com', forwardAttachmentIds: [terms.id] })
+  assert.deepEqual(one.data.conversation.threads.find((t: any) => t.type === 'reply').attachments.filter((a: any) => !a.inline).map((a: any) => a.filename), ['terms.pdf'])
+
+  // A forward that fails leaves no copies.
+  const count = () => get<{ n: number }>('SELECT COUNT(*) AS n FROM attachments')!.n
+  const before = count()
+  assert.equal((await call(adminToken, 'POST', `/threads/${reply}/forward`, { to: 'nobody' })).status, 400)
+  assert.equal(count(), before)
+
+  // Notes stay with the team, and a message in a mailbox you cannot see does not exist.
+  const note = conversations.addNote(id, { bodyHtml: '<p>private</p>' }, { userId: adminId, via: 'web' })
+  assert.equal((await call(adminToken, 'POST', `/threads/${note}/forward`, { to: 'boss@example.com' })).status, 400)
+  await call(adminToken, 'PATCH', `/users/${agentId}`, { mailboxAccess: 'some', mailboxIds: [sales] })
+  assert.equal((await call(agentToken, 'GET', `/threads/${reply}/forward`)).status, 404)
+  assert.equal((await call(agentToken, 'POST', `/threads/${reply}/forward`, { to: 'boss@example.com' })).status, 404)
+})

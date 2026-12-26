@@ -306,7 +306,7 @@ export function UploadList({ uploads, onRemove }: { uploads: Upload[]; onRemove:
           {u.attachment ? <FileText className="size-3.5 shrink-0 text-fg-3" aria-hidden /> : <Spinner className="size-3.5" />}
           <span className="truncate font-medium">{u.name}</span>
           <span className="shrink-0 text-fg-3">{fileSize(u.size)}</span>
-          <button type="button" aria-label={`Remove ${u.name}`} onClick={() => onRemove(u.key)} className="rounded p-0.5 text-fg-3 hover:bg-hover hover:text-fg">
+          <button type="button" aria-label={`Remove ${u.name}`} onClick={() => onRemove(u.key)} className="rounded p-0.5 text-fg-3 hover:bg-hover hover:text-fg phone:-my-2 phone:-mr-1 phone:p-3">
             <X className="size-3" />
           </button>
         </li>

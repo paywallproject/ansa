@@ -726,7 +726,7 @@ export const Composer = forwardRef<
 })
 
 /** The phone layout, tracked live (turning the device round can cross the line). */
-function useIsPhone() {
+export function useIsPhone() {
   return useSyncExternalStore(
     (notify) => {
       const query = window.matchMedia(PHONE)

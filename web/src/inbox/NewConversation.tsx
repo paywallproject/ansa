@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, Mail, StickyNote, X } from 'lucide-react'
+import { useIsPhone } from './Composer'
 import { SendLaterDialog } from './SendLater'
 import { api, qs } from '../lib/api'
 import { canSee } from '../lib/access'
 import { useDebounced, useSession, useUsers } from '../lib/hooks'
-import type { Conversation, Customer, Mailbox } from '../lib/types'
-import { Banner, Button, Field, Input, Modal, Select, cx } from '../ui'
+import type { Conversation, Customer, Forward, Mailbox } from '../lib/types'
+import { Banner, Button, Field, Input, Modal, Select, cx, useFeedback } from '../ui'
 import { AttachButton, EditorArea, EditorToolbar, ImageButton, UploadList, editorHtml, isBodyImage, lineHtml, useBodyImages, useFileDrop, useRichEditor, useUploads } from './Editor'
 
 const splitEmails = (value: string) => value.split(/[,;\s]+/).filter(Boolean)
@@ -16,16 +17,20 @@ export interface ComposePrefill {
   mailboxId?: number
   customerEmail?: string
   customerName?: string
+  /** Send this message on to someone, instead of writing a new one. */
+  forward?: Forward & { threadId: number }
 }
 
 export function NewConversation({ prefill, mailboxes, onClose }: { prefill: ComposePrefill; mailboxes: Mailbox[]; onClose: () => void }) {
   const navigate = useNavigate()
   const client = useQueryClient()
+  const { toast } = useFeedback()
+  const { forward } = prefill
   const [kind, setKind] = useState<'reply' | 'note'>('reply')
   const [mailboxId, setMailboxId] = useState(prefill.mailboxId ?? mailboxes[0]?.id ?? 0)
   const [email, setEmail] = useState(prefill.customerEmail ?? '')
   const [name, setName] = useState(prefill.customerName ?? '')
-  const [subject, setSubject] = useState('')
+  const [subject, setSubject] = useState(forward?.subject ?? '')
   // Cc and Bcc, for an email only: a logged call or chat sends nothing.
   const [showCc, setShowCc] = useState(false)
   const [showBcc, setShowBcc] = useState(false)
@@ -35,6 +40,8 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
   const sendsBcc = kind === 'reply' && showBcc
   const [error, setError] = useState<string | null>(null)
   const uploads = useUploads()
+  // The forwarded message's own files, all sent unless removed here. Apart from files added now.
+  const originals = useUploads(forward?.attachments)
   const drop = useFileDrop(uploads.add)
   const term = useDebounced(email.trim(), 200)
   const suggestions = useQuery({
@@ -51,8 +58,21 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
 
   const [later, setLater] = useState(false)
   const create = useMutation({
-    mutationFn: (sendAt?: number) =>
-      api.post<{ conversation: Conversation }>('/conversations', {
+    mutationFn: (sendAt?: number) => {
+      if (forward) {
+        return api.post<{ conversation: Conversation }>(`/threads/${forward.threadId}/forward`, {
+          mailboxId,
+          to: email.trim(),
+          subject: subject.trim(),
+          bodyHtml: lineHtml(editorHtml(editor)),
+          attachmentIds: uploads.ids,
+          forwardAttachmentIds: originals.ids,
+          cc: sendsCc ? splitEmails(cc) : [],
+          bcc: sendsBcc ? splitEmails(bcc) : [],
+          ...(chooseAssignee ? { assigneeId } : {}),
+        })
+      }
+      return api.post<{ conversation: Conversation }>('/conversations', {
         ...(sendAt ? { sendAt } : {}),
         mailboxId,
         customerEmail: email.trim(),
@@ -66,11 +86,18 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
         cc: sendsCc ? splitEmails(cc) : [],
         bcc: sendsBcc ? splitEmails(bcc) : [],
         ...(chooseAssignee ? { assigneeId } : {}),
-      }),
+      })
+    },
     onSuccess: ({ conversation }) => {
       void client.invalidateQueries({ queryKey: ['conversations'] })
       void client.invalidateQueries({ queryKey: ['mailboxes'] })
       onClose()
+      if (forward) {
+        // Stay where you were: its timeline links to the forward.
+        void client.invalidateQueries({ queryKey: ['conversation'] })
+        toast(`Forwarded to ${conversation.customer.email}`)
+        return
+      }
       navigate(`/c/${conversation.id}`)
     },
     onError: (err: Error) => setError(err.message),
@@ -79,13 +106,18 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
   const ready = () => {
     if (create.isPending || uploads.busy || bodyImages.busy) return false
     setError(null)
-    if (!editorHtml(editor)) {
+    // A forward can go without a word of your own.
+    if (!forward && !editorHtml(editor)) {
       setError(kind === 'reply' ? 'Write your message before sending.' : 'Write the note before saving.')
       return false
     }
     const wrong = [...(sendsCc ? splitEmails(cc) : []), ...(sendsBcc ? splitEmails(bcc) : [])].find((e) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e))
     if (wrong) {
       setError(`"${wrong}" is not an email address.`)
+      return false
+    }
+    if (forward && !email.trim()) {
+      setError('Add who to forward this to.')
       return false
     }
     if (!subject.trim()) {
@@ -98,7 +130,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
     if (ready()) create.mutate(undefined)
   }
   const editor = useRichEditor({
-    placeholder: kind === 'reply' ? 'Write your message' : 'What happened? For example, notes from a phone call',
+    placeholder: forward ? 'Add a message (optional)' : kind === 'reply' ? 'Write your message' : 'What happened? For example, notes from a phone call',
     onSubmit: submit,
     // Images go into the text where they were pasted or dropped; other files are attached.
     onFiles: (files, at) => {
@@ -124,35 +156,13 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
     </Field>
   )
 
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="New conversation"
-      width={640}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          {kind === 'reply' && (
-            <Button icon={<Clock />} disabled={create.isPending || uploads.busy || bodyImages.busy} onClick={() => ready() && setLater(true)}>
-              Send later
-            </Button>
-          )}
-          <Button variant="primary" loading={create.isPending} disabled={uploads.busy || bodyImages.busy} onClick={submit}>
-            {kind === 'reply' ? 'Send email' : 'Save conversation'}
-          </Button>
-          <SendLaterDialog
-            open={later}
-            condition={false}
-            onClose={() => setLater(false)}
-            onPick={(sendAt) => {
-              setLater(false)
-              create.mutate(sendAt)
-            }}
-          />
-        </>
-      }
-    >
+  const phone = useIsPhone()
+  // The error shows at the top of the form, which may be scrolled away.
+  const sheetBody = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error) sheetBody.current?.scrollTo({ top: 0 })
+  }, [error])
+  const form = (
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -161,6 +171,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
         }}
       >
         {error && <Banner kind="danger">{error}</Banner>}
+        {!forward && (
         <div role="radiogroup" aria-label="Conversation type" className="grid grid-cols-2 gap-2">
           {(
             [
@@ -184,6 +195,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
             </button>
           ))}
         </div>
+        )}
         {kind === 'reply' && mailbox && !mailbox.smtpConfigured && (
           <Banner kind="warn">{mailbox.name} has no SMTP server yet, so this email will fail to send. Add one in Settings → Mailboxes.</Banner>
         )}
@@ -216,8 +228,8 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
             )}
           </Field>
         )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Customer email">
+        <div className={cx('grid gap-4', !forward && 'sm:grid-cols-2')}>
+          <Field label={forward ? 'To' : 'Customer email'}>
             {(id) => (
               <>
                 <div className="relative">
@@ -260,6 +272,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
           </Field>
           {/* An existing customer's name shows as the placeholder, not as a line under the box, so the two boxes
               stay level and nothing below jumps when the address matches someone. */}
+          {!forward && (
           <Field label="Customer name">
             {(id) => (
               <Input
@@ -271,6 +284,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
               />
             )}
           </Field>
+          )}
         </div>
         {sendsCc &&
           addressRow('Cc', cc, setCc, () => {
@@ -284,7 +298,7 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
           })}
         <Field label="Subject">{(id) => <Input id={id} required autoFocus={!!prefill.customerEmail} value={subject} onChange={(e) => setSubject(e.target.value)} />}</Field>
         <div {...drop.handlers} className={cx('rounded-lg border border-line-strong focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/20', drop.over && 'border-accent ring-3 ring-accent/20')}>
-          <EditorArea editor={editor} className="max-h-64 min-h-32 px-3 py-2.5" />
+          <EditorArea editor={editor} className={cx('max-h-64 px-3 py-2.5', forward ? 'min-h-20 phone:max-h-none' : 'min-h-32')} />
           {uploads.uploads.length > 0 && (
             <div className="px-3 pb-2">
               <UploadList uploads={uploads.uploads} onRemove={uploads.remove} />
@@ -298,7 +312,68 @@ export function NewConversation({ prefill, mailboxes, onClose }: { prefill: Comp
             </EditorToolbar>
           </div>
         </div>
+        {forward && (
+          <section aria-label="Forwarded message" className="rounded-lg border border-line bg-sunken">
+            {/* Files first: under a long message they would be easy to miss. */}
+            {originals.uploads.length > 0 && (
+              <div className="border-b border-line px-3 py-2">
+                <UploadList uploads={originals.uploads} onRemove={originals.remove} />
+              </div>
+            )}
+            <div className="prose-mail max-h-64 overflow-y-auto px-3 py-2.5 phone:max-h-none" dangerouslySetInnerHTML={{ __html: forward.html }} />
+          </section>
+        )}
       </form>
+  )
+
+  // On a phone a forward fills the screen, like a reply: Forward stays at the top, clear of the keyboard.
+  if (forward && phone) {
+    return (
+      <div className="sheet-safe fixed inset-x-0 top-0 z-40 flex flex-col bg-surface" style={{ height: 'var(--app-height, 100dvh)' }} role="dialog" aria-modal="true" aria-label="Forward message">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-2">
+          <button type="button" aria-label="Close" onClick={onClose} className="flex size-11 items-center justify-center rounded-full text-fg-2">
+            <X className="size-6" aria-hidden />
+          </button>
+          <h2 className="min-w-0 flex-1 truncate text-center text-[17px] font-semibold">Forward message</h2>
+          <Button variant="primary" size="lg" loading={create.isPending} disabled={uploads.busy || bodyImages.busy} onClick={submit} className={cx('mr-1 rounded-xl transition-opacity', !email.trim() && 'opacity-45')}>
+            Forward
+          </Button>
+        </header>
+        <div ref={sheetBody} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">{form}</div>
+      </div>
+    )
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={forward ? 'Forward message' : 'New conversation'}
+      width={640}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          {kind === 'reply' && !forward && (
+            <Button icon={<Clock />} disabled={create.isPending || uploads.busy || bodyImages.busy} onClick={() => ready() && setLater(true)}>
+              Send later
+            </Button>
+          )}
+          <Button variant="primary" loading={create.isPending} disabled={uploads.busy || bodyImages.busy} onClick={submit}>
+            {forward ? 'Forward' : kind === 'reply' ? 'Send email' : 'Save conversation'}
+          </Button>
+          <SendLaterDialog
+            open={later}
+            condition={false}
+            onClose={() => setLater(false)}
+            onPick={(sendAt) => {
+              setLater(false)
+              create.mutate(sendAt)
+            }}
+          />
+        </>
+      }
+    >
+      {form}
     </Modal>
   )
 }
