@@ -403,6 +403,11 @@ const migrations: string[] = [
   ALTER TABLE mailboxes ADD COLUMN postshiba_last_at INTEGER;
   ALTER TABLE mailboxes ADD COLUMN postshiba_error TEXT;
   `,
+  `
+  -- Snoozed conversations are looked up on a timer and, on Cloudflare, after every request. Without an index each
+  -- lookup reads the whole table, and Cloudflare bills by rows read.
+  CREATE INDEX conversations_snoozed ON conversations(snoozed_until) WHERE snoozed_until IS NOT NULL;
+  `,
 ]
 
 export function migrate() {
