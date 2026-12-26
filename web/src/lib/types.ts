@@ -161,6 +161,14 @@ export interface ConversationSummary {
   closedAt: number | null
 }
 
+/** What forwarding a message sends: the message under its heading, and its files. */
+export interface Forward {
+  mailboxId: number
+  subject: string
+  html: string
+  attachments: Attachment[]
+}
+
 export interface Attachment {
   id: number
   filename: string

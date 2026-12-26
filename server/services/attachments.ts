@@ -70,6 +70,13 @@ export function embedInlineImages(html: string, files: { id: number; cid: string
   })
 }
 
+/** Point a body's images at other files (by the id they have now). An image with no replacement is dropped. */
+export const replaceInlineImages = (html: string, urls: Map<number, string>) =>
+  html.replace(INLINE_IMG, (tag, id: string) => {
+    const url = urls.get(Number(id))
+    return url ? tag.replace(/\ssrc\s*=\s*["'][^"']*["']/i, () => ` src="${url}"`) : ''
+  })
+
 const MIME_BY_EXT: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
   pdf: 'application/pdf', txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', html: 'text/html', json: 'application/json',

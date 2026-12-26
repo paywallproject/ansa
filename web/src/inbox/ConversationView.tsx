@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlarmClock,
@@ -19,6 +19,7 @@ import {
   Expand,
   FileText,
   FolderInput,
+  Forward as ForwardIcon,
   Merge,
   PanelRight,
   Plus,
@@ -44,7 +45,7 @@ import { api, qs } from '../lib/api'
 import { fileSize, fullTime, messageTime, STATUS_LABEL } from '../lib/format'
 import { canSee } from '../lib/access'
 import { useDebounced, useDocumentTitle, useHotkeys, useMailboxes, useSession, useTags, useUsers } from '../lib/hooks'
-import type { Attachment, Conversation, ConversationSummary, Status, Thread, Viewer } from '../lib/types'
+import type { Attachment, Conversation, ConversationSummary, Forward, Status, Thread, Viewer } from '../lib/types'
 import { Avatar, Button, EmptyState, Input, MenuDivider, MenuItem, MenuLabel, Modal, Popover, Spinner, StatusBadge, cx, useFeedback } from '../ui'
 import { Composer, type ComposerHandle } from './Composer'
 import { EditorArea, EditorToolbar, editorHtml, isBodyImage, lineHtml, paragraphHtml, useBodyImages, useRichEditor } from './Editor'
@@ -52,6 +53,7 @@ import { STATUS_DOT, statusOptions, workspace } from '../lib/workspace'
 import { DocumentViewer, LightboxProvider, isImageType, isViewableDocument, trapsNewTabs, useLightbox, type LightboxImage } from './Lightbox'
 import { useZone, zonedLabel } from '../lib/timezone'
 import { CustomerPanel } from './CustomerPanel'
+import { useShell } from '../Shell'
 import { useSheetDrag } from '../lib/sheetDrag'
 
 type Patch = Partial<{ status: Status; assigneeId: number | null; subject: string; addTags: string[]; removeTags: string[]; snoozedUntil: number | null; mailboxId: number }>
@@ -1232,6 +1234,15 @@ function eventText(thread: Thread): ReactNode {
       return `${who} moved this to ${e.toName}`
     case 'merged':
       return `${who} merged in #${e.fromId}${e.fromSubject ? ` “${e.fromSubject}”` : ''}`
+    case 'forwarded':
+      return (
+        <>
+          {who} forwarded a message to{' '}
+          <Link to={`/c/${e.conversationId}`} className="underline underline-offset-2 hover:text-fg">
+            {e.to}
+          </Link>
+        </>
+      )
     case 'customer':
       return `${who} changed the customer to ${e.toName}`
     default:
@@ -1526,6 +1537,18 @@ function Message({ thread, folded, onToggle }: { thread: Thread; folded: boolean
       toast((err as Error).message, { kind: 'error' })
     }
   }
+  // Any email that came in or went out can be forwarded. A note stays with the team.
+  const shell = useShell()
+  const canForward = thread.type === 'customer' || (thread.type === 'reply' && (thread.state === 'sent' || thread.state === 'failed'))
+  const hasOriginal = thread.type === 'customer' && thread.via === 'email'
+  const forward = async () => {
+    try {
+      const message = await api.get<Forward>(`/threads/${thread.id}/forward`)
+      shell.compose({ mailboxId: message.mailboxId, forward: { ...message, threadId: thread.id } })
+    } catch (err) {
+      toast((err as Error).message, { kind: 'error' })
+    }
+  }
   const [showQuoted, setShowQuoted] = useState(false)
   const quoted = useQuery({ queryKey: ['thread-full', thread.id], queryFn: () => api.get<{ html: string }>(`/threads/${thread.id}/full`).then((r) => r.html), enabled: showQuoted, staleTime: Infinity })
   const retry = useMutation({
@@ -1646,7 +1669,7 @@ function Message({ thread, folded, onToggle }: { thread: Thread; folded: boolean
                 Edited
               </span>
             )}
-            {((isCustomer && thread.via === 'email') || canDelete) && (
+            {(canForward || canDelete) && (
               <Popover
                 align="end"
                 width={200}
@@ -1683,15 +1706,28 @@ function Message({ thread, folded, onToggle }: { thread: Thread; folded: boolean
                       </MenuItem>
                     </>
                   ) : (
-                    <MenuItem
-                      icon={<FileCode />}
-                      onSelect={() => {
-                        close()
-                        setOriginal(true)
-                      }}
-                    >
-                      Show original
-                    </MenuItem>
+                    <>
+                      <MenuItem
+                        icon={<ForwardIcon />}
+                        onSelect={() => {
+                          close()
+                          void forward()
+                        }}
+                      >
+                        Forward
+                      </MenuItem>
+                      {hasOriginal && (
+                        <MenuItem
+                          icon={<FileCode />}
+                          onSelect={() => {
+                            close()
+                            setOriginal(true)
+                          }}
+                        >
+                          Show original
+                        </MenuItem>
+                      )}
+                    </>
                   )
                 }
               </Popover>

@@ -32,6 +32,8 @@ function eventText(thread: ThreadView, viewerId: number): string {
       return `${who} moved this to ${e.toName}`
     case 'merged':
       return `${who} merged in #${e.fromId}`
+    case 'forwarded':
+      return `${who} forwarded a message to ${e.to}`
     case 'customer':
       return `${who} changed the customer to ${e.toName}`
     default:

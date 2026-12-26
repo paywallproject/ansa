@@ -7,7 +7,7 @@ import { all, get, run, parseJson } from '../db.ts'
 import { config } from '../config.ts'
 import { decrypt } from '../crypto.ts'
 import { publish } from '../events.ts'
-import { escapeHtml, htmlToText } from './html.ts'
+import { FORWARD_MARK, escapeHtml, htmlToText } from './html.ts'
 import { openPixel } from '../services/opens.ts'
 import { embedInlineImages } from '../services/attachments.ts'
 
@@ -246,7 +246,11 @@ export async function deliverThread(threadId: number): Promise<void> {
     const domain = mailbox.email.split('@')[1] || 'ansa'
     const cidOf = (a: any) => (a.content_id as string | null) || `ansa-${a.id}@${domain}`
     let html = embedInlineImages(thread.body_html as string, files.filter((a) => a.inline).map((a) => ({ id: a.id, cid: cidOf(a) })))
-    if (signature) html += `<br><div style="color: #57606a;">${signature}</div>`
+    if (signature) {
+      const block = `<br><div style="color: #57606a;">${signature}</div>`
+      const forwarded = html.indexOf(FORWARD_MARK)
+      html = forwarded < 0 ? html + block : `${html.slice(0, forwarded)}${block}<br>${html.slice(forwarded)}`
+    }
     if (previous) {
       // Inline images point at this server and need a login, so they cannot travel in the quote.
       const quoted = String(previous.body_html).replace(/<img[^>]+src="\/api\/[^>]*>/g, '')
